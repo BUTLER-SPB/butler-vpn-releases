@@ -23,7 +23,7 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 }
 
-$ScriptVersion = '1.1.0'
+$ScriptVersion = '1.1.1'
 $Report   = New-Object System.Collections.Generic.List[string]
 $Findings = New-Object System.Collections.Generic.List[object]
 
@@ -77,6 +77,7 @@ function Select-SitesGui {
   $form.Size = New-Object System.Drawing.Size(460, 600)
   $form.StartPosition = 'CenterScreen'
   $form.TopMost = $true
+  $form.AutoScaleMode = 'Dpi'
   $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
   $form.MinimumSize = New-Object System.Drawing.Size(380, 420)
 
@@ -105,24 +106,32 @@ function Select-SitesGui {
     } finally { $sender.Tag = $false }
   })
 
-  $bottom = New-Object System.Windows.Forms.Panel
-  $bottom.Dock = 'Bottom'; $bottom.Height = 118; $bottom.Padding = New-Object System.Windows.Forms.Padding(8)
+  # Нижняя часть — без абсолютных координат, чтобы кнопки не уезжали при масштабе 125–200%
+  $bottom = New-Object System.Windows.Forms.TableLayoutPanel
+  $bottom.Dock = 'Bottom'; $bottom.AutoSize = $true; $bottom.AutoSizeMode = 'GrowAndShrink'
+  $bottom.ColumnCount = 1; $bottom.RowCount = 3
+  $bottom.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 8)
+  [void]$bottom.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
   $lbl2 = New-Object System.Windows.Forms.Label
-  $lbl2.Text = 'Свои сайты (через запятую):'; $lbl2.Location = New-Object System.Drawing.Point(8, 6); $lbl2.AutoSize = $true
+  $lbl2.Text = 'Свои сайты (через запятую):'; $lbl2.AutoSize = $true
   $txt = New-Object System.Windows.Forms.TextBox
-  $txt.Location = New-Object System.Drawing.Point(8, 30); $txt.Width = 424; $txt.Anchor = 'Top,Left,Right'
+  $txt.Dock = 'Fill'
+  $btnRow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $btnRow.FlowDirection = 'RightToLeft'; $btnRow.Dock = 'Fill'; $btnRow.AutoSize = $true; $btnRow.WrapContents = $false
+  $btnRow.Margin = New-Object System.Windows.Forms.Padding(0, 8, 0, 0)
+  $btnOk = New-Object System.Windows.Forms.Button
+  $btnOk.Text = 'Далее  →'; $btnOk.AutoSize = $true; $btnOk.MinimumSize = New-Object System.Drawing.Size(110, 34)
+  $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+  $btnCancel = New-Object System.Windows.Forms.Button
+  $btnCancel.Text = 'Отмена'; $btnCancel.AutoSize = $true; $btnCancel.MinimumSize = New-Object System.Drawing.Size(90, 34)
+  $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
   $btnAll = New-Object System.Windows.Forms.Button
-  $btnAll.Text = 'Отметить всё'; $btnAll.Location = New-Object System.Drawing.Point(8, 70); $btnAll.Width = 120
+  $btnAll.Text = 'Отметить всё'; $btnAll.AutoSize = $true; $btnAll.MinimumSize = New-Object System.Drawing.Size(110, 34)
   $btnAll.add_Click({ param($sender, $e)
     foreach ($ctl in $sender.FindForm().Controls) { if ($ctl -is [System.Windows.Forms.TreeView]) { foreach ($n in $ctl.Nodes) { $n.Checked = $true } } }
   })
-  $btnOk = New-Object System.Windows.Forms.Button
-  $btnOk.Text = 'Проверить'; $btnOk.Location = New-Object System.Drawing.Point(220, 70); $btnOk.Width = 104
-  $btnOk.Anchor = 'Top,Right'; $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
-  $btnCancel = New-Object System.Windows.Forms.Button
-  $btnCancel.Text = 'Отмена'; $btnCancel.Location = New-Object System.Drawing.Point(330, 70); $btnCancel.Width = 102
-  $btnCancel.Anchor = 'Top,Right'; $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-  $bottom.Controls.AddRange(@($lbl2, $txt, $btnAll, $btnOk, $btnCancel))
+  $btnRow.Controls.Add($btnOk); $btnRow.Controls.Add($btnCancel); $btnRow.Controls.Add($btnAll)
+  $bottom.Controls.Add($lbl2, 0, 0); $bottom.Controls.Add($txt, 0, 1); $bottom.Controls.Add($btnRow, 0, 2)
   $form.AcceptButton = $btnOk; $form.CancelButton = $btnCancel
 
   $form.Controls.Add($tree); $form.Controls.Add($bottom); $form.Controls.Add($lbl)
