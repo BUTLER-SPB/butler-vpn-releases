@@ -4,7 +4,8 @@
 
   Запуск (PowerShell):
     irm https://raw.githubusercontent.com/BUTLER-SPB/butler-vpn-releases/main/tools/butler-diag.ps1 | iex
-  С выбранными сайтами:
+  Откроется окно: мышкой отметьте сервисы для проверки (Claude, ChatGPT, YouTube и др.) и/или впишите свои сайты.
+  С выбранными сайтами без окна:
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BUTLER-SPB/butler-vpn-releases/main/tools/butler-diag.ps1))) -Sites youtube.com,chatgpt.com
 
   Итог: анализ на экране + отчёт на Рабочем столе (butler-diag-ДАТА.txt), он же копируется в буфер обмена.
@@ -22,7 +23,7 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 }
 
-$ScriptVersion = '1.0.0'
+$ScriptVersion = '1.1.0'
 $Report   = New-Object System.Collections.Generic.List[string]
 $Findings = New-Object System.Collections.Generic.List[object]
 
@@ -50,15 +51,120 @@ $OtherProcNames   = @('v2rayN','v2ray','xray','sing-box','clash','clash-verge','
 # ---------------------------------------------------------------------------
 Out-R ("Butler диагностика v{0} · {1}" -f $ScriptVersion, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
 
-if (-not $Sites -or $Sites.Count -eq 0) {
-  $default = @('youtube.com','instagram.com','chatgpt.com','x.com','2ip.ru')
-  if (-not $NoPrompt) {
-    Write-Host ''
-    Write-Host 'Какие сайты не идут через туннель? Введите через запятую (Enter — стандартный набор):' -ForegroundColor Cyan
-    $inp = Read-Host '>'
-    if ($inp -and $inp.Trim()) { $Sites = $inp -split '[,; ]+' | Where-Object { $_ } }
+# Наборы сайтов для проверки (группа → домены). Первые три отмечены по умолчанию.
+$SiteGroups = [ordered]@{
+  'Claude / Anthropic' = @('claude.ai','claude.com','anthropic.com','api.anthropic.com','console.anthropic.com','statsig.anthropic.com','docs.claude.com','support.claude.com')
+  'ChatGPT / OpenAI'   = @('chatgpt.com','chat.openai.com','openai.com','api.openai.com','auth.openai.com','cdn.oaistatic.com','files.oaiusercontent.com')
+  'YouTube'            = @('youtube.com','www.youtube.com','youtu.be','youtubei.googleapis.com','i.ytimg.com','yt3.ggpht.com','redirector.googlevideo.com')
+  'Google / Gemini'    = @('google.com','gemini.google.com','accounts.google.com')
+  'Instagram / Facebook' = @('instagram.com','static.cdninstagram.com','facebook.com')
+  'X (Twitter)'        = @('x.com','twitter.com','abs.twimg.com')
+  'Telegram'           = @('telegram.org','web.telegram.org')
+  'Discord'            = @('discord.com','gateway.discord.gg')
+  'WhatsApp'           = @('web.whatsapp.com')
+  'Российские сайты (контроль)' = @('yandex.ru','2ip.ru','gosuslugi.ru')
+}
+$DefaultGroups = @('Claude / Anthropic','ChatGPT / OpenAI','YouTube')
+
+function Select-SitesGui {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+  } catch { return $null }
+  try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch {}
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = 'Butler — что проверить'
+  $form.Size = New-Object System.Drawing.Size(460, 600)
+  $form.StartPosition = 'CenterScreen'
+  $form.TopMost = $true
+  $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+  $form.MinimumSize = New-Object System.Drawing.Size(380, 420)
+
+  $lbl = New-Object System.Windows.Forms.Label
+  $lbl.Text = 'Отметьте сервисы, которые открываются мимо туннеля (или все, что хотите проверить):'
+  $lbl.Dock = 'Top'; $lbl.Height = 44; $lbl.Padding = New-Object System.Windows.Forms.Padding(8, 8, 8, 0)
+
+  $tree = New-Object System.Windows.Forms.TreeView
+  $tree.CheckBoxes = $true; $tree.Dock = 'Fill'; $tree.ShowLines = $false; $tree.HideSelection = $true
+  foreach ($g in $SiteGroups.Keys) {
+    $n = $tree.Nodes.Add($g)
+    foreach ($d in $SiteGroups[$g]) { [void]$n.Nodes.Add($d) }
+    if ($DefaultGroups -contains $g) { $n.Checked = $true; foreach ($c in $n.Nodes) { $c.Checked = $true } }
   }
-  if (-not $Sites -or $Sites.Count -eq 0) { $Sites = $default }
+  $tree.Tag = $false
+  $tree.add_AfterCheck({
+    param($sender, $e)
+    if ($sender.Tag) { return }
+    $sender.Tag = $true
+    try {
+      foreach ($c in $e.Node.Nodes) { $c.Checked = $e.Node.Checked }
+      if ($e.Node.Parent) {
+        $any = $false; foreach ($c in $e.Node.Parent.Nodes) { if ($c.Checked) { $any = $true } }
+        $e.Node.Parent.Checked = $any
+      }
+    } finally { $sender.Tag = $false }
+  })
+
+  $bottom = New-Object System.Windows.Forms.Panel
+  $bottom.Dock = 'Bottom'; $bottom.Height = 118; $bottom.Padding = New-Object System.Windows.Forms.Padding(8)
+  $lbl2 = New-Object System.Windows.Forms.Label
+  $lbl2.Text = 'Свои сайты (через запятую):'; $lbl2.Location = New-Object System.Drawing.Point(8, 6); $lbl2.AutoSize = $true
+  $txt = New-Object System.Windows.Forms.TextBox
+  $txt.Location = New-Object System.Drawing.Point(8, 30); $txt.Width = 424; $txt.Anchor = 'Top,Left,Right'
+  $btnAll = New-Object System.Windows.Forms.Button
+  $btnAll.Text = 'Отметить всё'; $btnAll.Location = New-Object System.Drawing.Point(8, 70); $btnAll.Width = 120
+  $btnAll.add_Click({ param($sender, $e)
+    foreach ($ctl in $sender.FindForm().Controls) { if ($ctl -is [System.Windows.Forms.TreeView]) { foreach ($n in $ctl.Nodes) { $n.Checked = $true } } }
+  })
+  $btnOk = New-Object System.Windows.Forms.Button
+  $btnOk.Text = 'Проверить'; $btnOk.Location = New-Object System.Drawing.Point(220, 70); $btnOk.Width = 104
+  $btnOk.Anchor = 'Top,Right'; $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+  $btnCancel = New-Object System.Windows.Forms.Button
+  $btnCancel.Text = 'Отмена'; $btnCancel.Location = New-Object System.Drawing.Point(330, 70); $btnCancel.Width = 102
+  $btnCancel.Anchor = 'Top,Right'; $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+  $bottom.Controls.AddRange(@($lbl2, $txt, $btnAll, $btnOk, $btnCancel))
+  $form.AcceptButton = $btnOk; $form.CancelButton = $btnCancel
+
+  $form.Controls.Add($tree); $form.Controls.Add($bottom); $form.Controls.Add($lbl)
+  $tree.ExpandAll(); if ($tree.Nodes.Count -gt 0) { $tree.Nodes[0].EnsureVisible() }
+  foreach ($n in $tree.Nodes) { if (-not $n.Checked) { $n.Collapse() } }
+
+  $form.add_Shown({ param($sender, $e) $sender.Activate() })
+  $res = $form.ShowDialog()
+  if ($res -ne [System.Windows.Forms.DialogResult]::OK) { $form.Dispose(); return ,@() }
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($n in $tree.Nodes) { foreach ($c in $n.Nodes) { if ($c.Checked) { $out.Add($c.Text) } } }
+  if ($txt.Text) { foreach ($x in ($txt.Text -split '[,; ]+')) { if ($x) { $out.Add($x) } } }
+  $form.Dispose()
+  return ,$out.ToArray()
+}
+
+function Select-SitesConsole {
+  Write-Host ''
+  Write-Host 'Что проверить? Введите номера через запятую (Enter — 1,2,3), свои сайты можно дописать словами:' -ForegroundColor Cyan
+  $keys = @($SiteGroups.Keys)
+  for ($i = 0; $i -lt $keys.Count; $i++) { Write-Host ("  {0,2}. {1}" -f ($i + 1), $keys[$i]) }
+  $inp = Read-Host '>'
+  if (-not $inp -or -not $inp.Trim()) { $inp = '1,2,3' }
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($tok in ($inp -split '[,; ]+')) {
+    if (-not $tok) { continue }
+    $num = 0
+    if ([int]::TryParse($tok, [ref]$num) -and $num -ge 1 -and $num -le $keys.Count) { foreach ($d in $SiteGroups[$keys[$num - 1]]) { $out.Add($d) } }
+    elseif ($tok -match '\.') { $out.Add($tok) }
+  }
+  return ,$out.ToArray()
+}
+
+if (-not $Sites -or $Sites.Count -eq 0) {
+  $picked = $null
+  if (-not $NoPrompt) {
+    $picked = Select-SitesGui
+    if ($null -eq $picked) { $picked = Select-SitesConsole }
+    elseif ($picked.Count -eq 0) { Write-Host 'Проверка отменена.' -ForegroundColor Yellow; return }
+  }
+  if ($picked -and $picked.Count -gt 0) { $Sites = $picked }
+  else { $Sites = @(); foreach ($g in $DefaultGroups) { $Sites += $SiteGroups[$g] } }
 }
 $Sites = $Sites | ForEach-Object { ($_ -replace '^(?i)https?://', '' -replace '/.*$', '').Trim().ToLower() } | Where-Object { $_ } | Select-Object -Unique
 
@@ -311,6 +417,7 @@ if ($ya -and $cfIp -and $ya -ne $cfIp) {
 # ---------------------------------------------------------------------------
 Section 'Проверка сайтов'
 $tunIdx = if ($tunIf) { $tunIf.ifIndex } else { -1 }
+$SiteRes = New-Object System.Collections.Generic.List[object]
 foreach ($site in $Sites) {
   Out-R ''
   Out-R ("> {0}" -f $site)
@@ -323,8 +430,11 @@ foreach ($site in $Sites) {
   $ips4 = @($res | Where-Object { $_.Type -eq 'A' } | Select-Object -ExpandProperty IPAddress)
   $ips6 = @($res | Where-Object { $_.Type -eq 'AAAA' } | Select-Object -ExpandProperty IPAddress)
   Out-R ("  DNS (система): A={0} AAAA={1}" -f ($(if ($ips4) { $ips4 -join ',' } else { '—' })), ($(if ($ips6) { $ips6 -join ',' } else { '—' })))
-  if (-not $ips4 -and -not $ips6) { Out-R '  DNS: имя не разрешилось.'; continue }
+  $row = [pscustomobject]@{ Site = $site; Dns = '—'; Route = '—'; Https = '—' }
+  $SiteRes.Add($row)
+  if (-not $ips4 -and -not $ips6) { Out-R '  DNS: имя не разрешилось.'; $row.Dns = 'не разрешилось'; continue }
   $fake = @($ips4 | Where-Object { Is-FakeIP $_ })
+  $row.Dns = if ($fake.Count -gt 0) { 'туннель' } elseif ($hostLine) { 'hosts' } else { 'реальный IP' }
   if ($fake.Count -gt 0) {
     Out-R '  DNS отвечает адресом туннеля (198.18.x) — запросы к сайту попадают в Butler; дальше решает правило (через узел / напрямую для российских).'
   } elseif ($mode -eq 'tun' -and $tunIf) {
@@ -337,6 +447,7 @@ foreach ($site in $Sites) {
     if ($r -and $tunIdx -ge 0) { if ($r.InterfaceIndex -eq $tunIdx) { $flag = 'через туннель' } else { $flag = 'МИМО туннеля' } }
     if (Is-Private $ip) { $flag += ' (частный/локальный адрес — исключён из туннеля намеренно)' }
     Out-R ("  {0} → {1} {2}" -f $ip, $via, $flag)
+    if ($row.Route -eq '—' -or $row.Route -eq 'туннель') { if ($flag -like 'через*') { $row.Route = 'туннель' } elseif ($flag -like 'МИМО*') { $row.Route = 'МИМО' } elseif ($r) { $row.Route = $r.InterfaceAlias } }
     if ($flag -like 'МИМО*' -and -not (Is-Private $ip) -and $mode -eq 'tun') {
       Add-Finding 'КРИТИЧНО' ("Адрес {0} ({1}) маршрутизируется мимо туннеля через «{2}»." -f $ip, $site, $r.InterfaceAlias) 'Возможные причины: другой VPN со своими маршрутами, адрес совпадает с адресом сервера/офиса (исключён специально), статический маршрут. Пришлите отчёт.'
     }
@@ -347,16 +458,21 @@ foreach ($site in $Sites) {
     $req = [System.Net.HttpWebRequest]::Create('https://' + $site + '/')
     $req.Method = 'HEAD'; $req.Timeout = 8000; $req.AllowAutoRedirect = $false; $req.UserAgent = 'Mozilla/5.0 butler-diag'
     $resp = $req.GetResponse(); $code = [int]$resp.StatusCode; $resp.Close()
-    Out-R ("  HTTPS: ответ {0} за {1} мс" -f $code, $sw.ElapsedMilliseconds)
+    Out-R ("  HTTPS: ответ {0} за {1} мс" -f $code, $sw.ElapsedMilliseconds); $row.Https = ("{0}, {1} мс" -f $code, $sw.ElapsedMilliseconds)
   } catch [System.Net.WebException] {
     $er = $_.Exception
-    if ($er.Response) { Out-R ("  HTTPS: ответ {0} за {1} мс" -f [int]$er.Response.StatusCode, $sw.ElapsedMilliseconds) }
-    else { Out-R ("  HTTPS: ошибка — {0}" -f $er.Status) }
+    if ($er.Response) { Out-R ("  HTTPS: ответ {0} за {1} мс" -f [int]$er.Response.StatusCode, $sw.ElapsedMilliseconds); $row.Https = ("{0}, {1} мс" -f [int]$er.Response.StatusCode, $sw.ElapsedMilliseconds) }
+    else { Out-R ("  HTTPS: ошибка — {0}" -f $er.Status); $row.Https = ('ошибка: ' + $er.Status) }
   } catch { Out-R ("  HTTPS: ошибка — {0}" -f $_.Exception.Message) }
 }
 
 # ---------------------------------------------------------------------------
 Section 'ИТОГ'
+if ($SiteRes.Count -gt 0) {
+  Out-R ("{0,-30} {1,-14} {2,-14} {3}" -f 'Сайт', 'DNS', 'Маршрут', 'HTTPS')
+  foreach ($x in $SiteRes) { Out-R ("{0,-30} {1,-14} {2,-14} {3}" -f $x.Site, $x.Dns, $x.Route, $x.Https) }
+  Out-R ''
+}
 if ($Findings.Count -eq 0) {
   Out-R 'Явных причин не найдено: маршрут, прокси и DNS выглядят нормально.'
   Out-R 'Если сайт всё равно открывается «не через VPN» — пришлите этот отчёт и название сайта.'
